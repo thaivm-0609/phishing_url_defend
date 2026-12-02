@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phishing URL Defense</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c1915;
+      --muted: #5c564c;
+      --line: #e4dcd0;
+      --paper: #f6f1e8;
+      --card: #fffdf9;
+      --accent: #9a3412;
+      --safe: #166534;
+      --suspicious: #9a6700;
+      --malicious: #9f1239;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    main {
+      width: min(880px, calc(100% - 32px));
+      margin: 32px auto 48px;
+    }
+    h1 { font-size: 1.8rem; margin: 0 0 8px; }
+    p.lead { margin: 0 0 24px; color: var(--muted); }
+    form, .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    label { display: block; font-weight: 600; margin-bottom: 6px; }
+    select, input[type="url"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font: inherit;
+      background: white;
+    }
+    .field { margin-bottom: 16px; }
+    .row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+    button {
+      background: var(--accent);
+      color: white;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .check { font-weight: 500; color: var(--muted); }
+    .panel { margin-top: 16px; }
+    .hidden { display: none; }
+    .score { font-size: 2.4rem; font-weight: 700; margin: 0; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 700;
+      background: #f3efe7;
+    }
+    .SAFE { color: var(--safe); }
+    .SUSPICIOUS { color: var(--suspicious); }
+    .MALICIOUS { color: var(--malicious); }
+    .error { color: var(--malicious); }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Phishing URL Defense</h1>
+    <p class="lead">Chọn một trong bốn mô hình, rồi đánh giá mức rủi ro của URL. <a href="/docs">Tài liệu API</a></p>
+    <form id="scan-form">
+      <div class="field">
+        <label for="model">Mô hình đánh giá</label>
+        <select id="model" name="model">
+          <option value="xgboost">XGBoost</option>
+          <option value="random_forest">Random Forest</option>
+          <option value="decision_tree">Decision Tree</option>
+          <option value="logistic_regression">Logistic Regression</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="url">URL</label>
+        <input id="url" name="url" type="url" required value="https://login.example.tk/verify">
+      </div>
+      <div class="row">
+        <label class="check"><input id="network" type="checkbox"> Dùng đặc trưng DNS / WHOIS</label>
+        <button id="submit" type="submit">Đánh giá</button>
+      </div>
+    </form>
+
+    <section id="metrics" class="panel">
+      <h2>Chỉ số đã đo của mô hình đang chọn</h2>
+      <p id="metrics-empty">Chưa có báo cáo so sánh.</p>
+      <table id="metrics-table" class="hidden"></table>
+    </section>
+
+    <section id="result" class="panel hidden" aria-live="polite"></section>
+  </main>
+  <script>
+    const modelSelect = document.querySelector("#model");
+    const form = document.querySelector("#scan-form");
+    const result = document.querySelector("#result");
+    const submit = document.querySelector("#submit");
+    const metricsEmpty = document.querySelector("#metrics-empty");
+    const metricsTable = document.querySelector("#metrics-table");
+    let benchmark = [];
+
+    function selectedMetrics() {
+      return benchmark.find((row) => row["Model Name"] === modelSelect.selectedOptions[0].text) || null;
+    }
+
+    function renderMetrics() {
+      const row = selectedMetrics();
+      if (!row) {
+        metricsEmpty.classList.remove("hidden");
+        metricsEmpty.textContent = benchmark.length ? "Không có dòng số liệu cho mô hình này." : "Chưa có báo cáo so sánh.";
+        metricsTable.classList.add("hidden");
+        return;
+      }
+      const keys = Object.keys(row);
+      metricsTable.innerHTML = "<tbody>" + keys.map((key) =>
+        "<tr><th>" + key + "</th><td>" + row[key] + "</td></tr>"
+      ).join("") + "</tbody>";
+      metricsEmpty.classList.add("hidden");
+      metricsTable.classList.remove("hidden");
+    }
+
+    function renderResult(body) {
+      const factors = (body.top_contributing_factors || []).map((item) =>
+        "<li><code>" + item.feature + "</code>: " + item.contribution + "</li>"
+      ).join("");
+      result.className = "panel";
+      result.innerHTML =
+        "<p class='badge " + body.classification + "'>" + body.classification + "</p>" +
+        "<p class='score " + body.classification + "'>" + body.risk_score + "</p>" +
+        "<p>Mô hình: <strong>" + body.model_used + "</strong> · " + body.latency_ms + " ms</p>" +
+        "<p>Ngưỡng vận hành: " + body.threshold_used + (body.is_cached ? " · lấy từ cache" : "") + "</p>" +
+        (factors ? "<h2>Yếu tố đóng góp</h2><ul>" + factors + "</ul>" : "");
+    }
+
+    modelSelect.addEventListener("change", renderMetrics);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      result.className = "panel";
+      result.textContent = "Đang đánh giá...";
+      try {
+        const response = await fetch("/api/v1/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: document.querySelector("#url").value,
+            model_override: modelSelect.value,
+            use_network_features: document.querySelector("#network").checked
+          })
+        });
+        const body = await response.json();
+        if (!response.ok) {
+          result.innerHTML = "<p class='error'>" + (body.detail || "Không đánh giá được URL này.") + "</p>";
+          return;
+        }
+        renderResult(body);
+      } catch (error) {
+        result.innerHTML = "<p class='error'>Không kết nối được máy chủ.</p>";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    fetch("/api/v1/models/benchmark")
+      .then((response) => response.json())
+      .then((body) => {
+        benchmark = body.metrics_summary || [];
+        renderMetrics();
+      })
+      .catch(() => renderMetrics());
+  </script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+# Phishing URL Defense — quy tắc cho Cursor Agent
+
+Dự án: hệ thống chấm điểm rủi ro và phát hiện URL lừa đảo đa thuật toán
+(Logistic Regression, Decision Tree, Random Forest, XGBoost).
+Học phần: Phân tích Dữ liệu trong An toàn Thông tin. Đề tài 3.
+
+## 1.1. Mục tiêu hệ thống
+
+Xây dựng hệ thống phân tích, chấm điểm rủi ro URL độc hại/lừa đảo end-to-end:
+
+1. Data Pipeline: thu thập URL nguy cơ (PhishTank, OpenPhish, URLhaus) và URL an toàn
+   (Tranco List kèm deep paths), kiểm soát rò rỉ nhãn và ghi nhật ký thu thập.
+2. Feature Engineering: đặc trưng từ vựng (lexical) và hạ tầng mạng (DNS/WHOIS/TLS),
+   chịu được dữ liệu khuyết thiếu.
+3. Multi-Model Machine Learning Core:
+   - Logistic Regression: baseline tuyến tính, bắt buộc chuẩn hóa và nội suy khuyết thiếu.
+   - Decision Tree (CART): mô hình diễn giải, mốc so sánh phi tuyến.
+   - Random Forest: bagging ensemble để giảm phương sai.
+   - XGBoost: champion model, sparsity-aware split finding, giữ nguyên NaN.
+   - So sánh Accuracy, Precision, Recall, F1, ROC-AUC, PR-AUC, concept drift,
+     thời gian huấn luyện và độ trễ suy luận.
+   - Đánh giá vận hành: Recall tại FPR <= 0.1%.
+4. API local: FastAPI chạy bằng uvicorn trên máy, Redis là cache tùy chọn.
+   Không đóng gói Docker. Demo offline không cần Redis.
+
+## 1.2. Quy tắc kỹ thuật bắt buộc
+
+Ngăn chặn rò rỉ nhãn (Label Leakage):
+- Không chia train/test bằng hash ngẫu nhiên của cả URL.
+- Chia theo registered_domain (Domain-Disjoint Split) bằng tldextract.
+- Không đưa domain dạng categorical thô, URL exact match, hoặc ngày thu thập vào mô hình.
+- Phải có Single-Feature Classifier Probe. Nếu một đặc trưng đơn lẻ có AUC > 0.85,
+  phát cảnh báo để điều tra rò rỉ nhãn.
+
+An toàn mã nguồn:
+- Không gửi HTTP GET/POST để tải nội dung trang của URL đích.
+- Chỉ phân tích chuỗi URL và truy vấn hạ tầng thụ động (DNS, RDAP/WHOIS).
+- Mọi truy vấn mạng ngoại vi trên từng host phải có timeout tối đa 2.0 giây.
+- Deep path của domain lành được sinh cục bộ hoặc đọc từ HTML đã có sẵn,
+  không crawl trang đích.
+
+Dữ liệu khuyết thiếu:
+- XGBoost: giữ np.nan.
+- Logistic Regression, Decision Tree, Random Forest: SimpleImputer(strategy="median").
+- StandardScaler chỉ áp dụng cho Logistic Regression.
